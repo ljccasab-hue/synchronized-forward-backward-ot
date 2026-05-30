@@ -1,0 +1,13 @@
+model:
+  name: cellotflow
+  hidden_dim: 64
+  num_layers: 4
+
+  discriminator:
+    hidden_dim: 32
+    num_layers: 3
+
+training:
+  #n_iters: 20000
+  n_epochs: 200 
+  ot_decay: 0.95

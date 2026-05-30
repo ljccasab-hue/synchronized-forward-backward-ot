@@ -1,0 +1,26 @@
+data:
+  features: ./datasets/cell/4i/features.txt
+  path: ./datasets/cell/4i/8h.h5ad
+  condition: drug
+  source: control
+  type: cell
+
+dataloader:
+  batch_size: 64
+  shuffle: true
+
+datasplit:
+  groupby: drug
+  name: train_test
+  test_size: 0.2
+
+model:
+  hidden_dim: 64
+  num_layers: 4
+  discriminator:
+    hidden_dim: 32
+    num_layers: 3
+  
+training:
+  n_epochs: 300
+  ot_decay: 0.93

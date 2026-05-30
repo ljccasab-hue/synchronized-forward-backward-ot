@@ -1,0 +1,19 @@
+model:
+  map:
+    in_ch: 3
+    base: 64
+  discriminator:
+    img_ch: 3
+    base: 64
+
+training:
+  batch_size: 64
+  epochs: 40
+  img_size: 64
+  lr_g: 0.0002
+  lr_d: 0.0002
+
+schedule:
+  ot_base: 0.5
+  cycle: 1.0
+  dyn: 1.0

@@ -1,0 +1,30 @@
+data:
+  type: cell
+  source: ctrl
+  target: stim
+  condition: condition
+  path: datasets/cell/scrna-lupuspatients/kang-hvg.h5ad
+
+datasplit:
+  # holdout:
+  #   sample_id: 101
+  groupby: condition
+  name: train_test
+  test_size: 0.2
+  random_state: 0
+
+dataloader:
+  batch_size: 64
+  shuffle: true
+
+model:
+  hidden_dim: 128
+  num_layers: 4
+  discriminator:
+    hidden_dim: 64
+    num_layers: 3
+  
+training:
+  n_epochs: 1000
+  ot_decay: 0.95
+

@@ -216,3 +216,16 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Datasets
+datasets/*
+!data/README.md
+
+# Results
+results/*
+!results/README.md
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
