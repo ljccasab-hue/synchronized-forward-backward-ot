@@ -219,7 +219,8 @@ __marimo__/
 
 # Datasets
 datasets/*
-!data/README.md
+!datasets/README.md
+!datasets/.gitkeep
 
 # Results
 results/*
