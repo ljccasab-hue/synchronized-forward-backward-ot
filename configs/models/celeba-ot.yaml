@@ -8,7 +8,7 @@ model:
 
 training:
   batch_size: 64
-  epochs: 40
+  epochs: 50
   img_size: 64
   lr_g: 0.0002
   lr_d: 0.0002

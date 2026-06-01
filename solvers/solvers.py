@@ -98,7 +98,7 @@ class BarycenterFlowSolver:
         loss_total.backward()
         self.opt_G.step()
     
-        return loss_total.item(), loss_d.item(), loss_ot.item()
+        return loss_g_adv.item(), loss_d.item(), loss_ot.item()
 
 
 def get_schedules(curr_epoch, cfg):
