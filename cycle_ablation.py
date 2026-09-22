@@ -6,7 +6,6 @@ from solvers.solvers_2d import BarycenterFlowSolver, get_schedules
 from torch.utils.data import DataLoader, TensorDataset
 from itertools import cycle
 from tqdm import tqdm
-import matplotlib.pyplot as plt
 
 
 def train(z, x, device, use_cycle, epochs=40, batch_size=512):
