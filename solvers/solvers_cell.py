@@ -41,22 +41,14 @@ class BarycenterFlowSolver:
         self.D_m = MLPDiscriminator(input_dim=input_dim, hidden_dim=config.model.discriminator.hidden_dim, num_layers=config.model.discriminator.num_layers).to(device)
         self.D_f = MLPDiscriminator(input_dim=input_dim, hidden_dim=config.model.discriminator.hidden_dim, num_layers=config.model.discriminator.num_layers).to(device)
 
-        #self.D_mid = MLPDiscriminator(input_dim=input_dim, hidden_dim=config.model.discriminator.hidden_dim, num_layers=config.model.discriminator.num_layers).to(device)
-
 
         self.opt_G = optim.Adam(list(self.G_f.parameters()) + list(self.G_g.parameters()),
                                 lr=lr_g, betas=(0.9, 0.95))
         self.opt_D = optim.Adam(list(self.D_m.parameters()) + list(self.D_f.parameters()),
                                 lr=lr_d, betas=(0.9, 0.95))
-        #self.opt_D = optim.Adam(list(self.D_m.parameters()) + list(self.D_f.parameters()) + list(self.D_mid.parameters()),
-        #                        lr=lr_d, betas=(0.9, 0.95))
+
         self.mse = nn.MSELoss()
         self.bce = torch.nn.BCEWithLogitsLoss()
-
-    def midpoints(self, x0, x1):
-        mid_f = 0.5 * (x0 + self.G_f(x0))   # forward map 中点
-        mid_g = 0.5 * (x1 + self.G_g(x1))   # backward map 中点
-        return mid_f, mid_g
 
     def train_step(self, x0, x1, lambdas):
         l_ot, l_cycle, l_dyn = lambdas
@@ -68,12 +60,10 @@ class BarycenterFlowSolver:
         with torch.no_grad():
             x1_pred = self.G_f(x0)    
             x0_pred = self.G_g(x1)
-            #mid_f, mid_g = self.midpoints(x0, x1)   
     
         d_m_real = self.D_m(x1)
         d_m_pred = self.D_m(x1_pred)
-        #loss_d_m = 0.5 * (self.mse(d_m_real, torch.ones_like(d_m_real)) +
-        #                   self.mse(d_m_pred, -torch.ones_like(d_m_pred)))
+
         loss_d_m = 0.5 * (
             self.bce(d_m_real, torch.ones_like(d_m_real)) +
             self.bce(d_m_pred, torch.zeros_like(d_m_pred))
@@ -81,19 +71,14 @@ class BarycenterFlowSolver:
     
         d_f_real = self.D_f(x0)
         d_f_pred = self.D_f(x0_pred)
-        #loss_d_f = 0.5 * (self.mse(d_f_real, torch.ones_like(d_f_real)) +
-        #                   self.mse(d_f_pred, -torch.ones_like(d_f_pred)))
+
         loss_d_f = 0.5 * (
             self.bce(d_f_real, torch.ones_like(d_f_real)) +
             self.bce(d_f_pred, torch.zeros_like(d_f_pred))
         )
 
-        #loss_d_mid = 0.5 * (self.bce(self.D_mid(mid_f), torch.ones_like(self.D_mid(mid_f))) +
-        #                     self.bce(self.D_mid(mid_g), torch.zeros_like(self.D_mid(mid_g))))
-
     
-        #loss_d = loss_d_m + loss_d_f
-        loss_d = loss_d_m + loss_d_f #+ loss_d_mid
+        loss_d = loss_d_m + loss_d_f
         loss_d.backward()
         self.opt_D.step()
     
@@ -103,26 +88,18 @@ class BarycenterFlowSolver:
         self.opt_G.zero_grad()
         x1_pred = self.G_f(x0)
         x0_pred = self.G_g(x1)
-        #mid_f, mid_g = self.midpoints(x0, x1) 
     
         # marginal GAN (generator wants "real" label)
         loss_g_adv = 0.5 * (self.bce(self.D_m(x1_pred), torch.ones_like(self.D_m(x1_pred))) +
                             self.bce(self.D_f(x0_pred), torch.ones_like(self.D_f(x0_pred))))
-        #loss_g_adv = 0.5 * (self.mse(self.D_m(x1_pred), torch.ones_like(self.D_m(x1_pred))) +
-        #                    self.mse(self.D_f(x0_pred), torch.ones_like(self.D_f(x0_pred))))
-
-        #loss_g_mid = 0.5 * (self.bce(self.D_mid(mid_g), torch.ones_like(self.D_mid(mid_g))) +
-        #                     self.bce(self.D_mid(mid_f), torch.zeros_like(self.D_mid(mid_f))))
         # cycle
         loss_cycle = torch.mean((x0 - self.G_g(x1_pred))**2) + \
                      torch.mean((x1 - self.G_f(x0_pred))**2)
-    
-        
         
         loss_ot = torch.mean((x1_pred - x0)**2) + torch.mean((x0_pred - x1)**2)
         
         # total
-        loss_total = (l_dyn * loss_g_adv) + (l_cycle * loss_cycle) + (l_ot * loss_ot) #+(l_dyn * loss_g_mid)
+        loss_total = (l_dyn * loss_g_adv) + (l_cycle * loss_cycle) + (l_ot * loss_ot)
     
         loss_total.backward()
         self.opt_G.step()

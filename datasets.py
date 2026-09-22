@@ -6,14 +6,16 @@ import matplotlib.pyplot as plt
 from torch.utils.data import DataLoader, Subset
 from torchvision import datasets, transforms
 import math
+import json
 
 # =========================================================
-# 3) CelebA female/male loaders
+# 3) CelebA loaders
 # =========================================================
-def make_celeba_gender_loaders(
+def make_celeba_attribute_loaders(
+    attribute="Male",
     root="./datasets", batch_size=64,
     num_workers=4, img_size=64,
-    split="train", download=False,shuffle=True
+    split="train", download=False, shuffle=True
 ):
     tfm = transforms.Compose([
         transforms.CenterCrop(178),
@@ -58,23 +60,28 @@ def make_celeba_gender_loaders(
         transform=tfm,
     )
 
-    gender_idx = ds.attr_names.index("Male")
+    if attribute not in ds.attr_names:
+        raise ValueError(
+            f"Attribute '{attribute}' not found in CelebA attr_names. "
+            f"Available attributes: {ds.attr_names}"
+        )
+    attr_idx = ds.attr_names.index(attribute)
 
-    male_indices = []
-    female_indices = []
+    pos_indices = []
+    neg_indices = []
 
     # Faster than ds[i][1], because ds.attr is already loaded
     for i in range(len(ds)):
-        if ds.attr[i, gender_idx].item() == 1:
-            male_indices.append(i)
+        if ds.attr[i, attr_idx].item() == 1:
+            pos_indices.append(i)
         else:
-            female_indices.append(i)
+            neg_indices.append(i)
 
-    female_ds = Subset(ds, female_indices)
-    male_ds = Subset(ds, male_indices)
+    neg_ds = Subset(ds, neg_indices)
+    pos_ds = Subset(ds, pos_indices)
 
-    female_loader = DataLoader(
-        female_ds,
+    neg_loader = DataLoader(
+        neg_ds,
         batch_size=batch_size,
         shuffle=shuffle,
         drop_last=True,
@@ -82,8 +89,8 @@ def make_celeba_gender_loaders(
         pin_memory=True,
     )
 
-    male_loader = DataLoader(
-        male_ds,
+    pos_loader = DataLoader(
+        pos_ds,
         batch_size=batch_size,
         shuffle=shuffle,
         drop_last=True,
@@ -91,7 +98,7 @@ def make_celeba_gender_loaders(
         pin_memory=True,
     )
 
-    return female_loader, male_loader
+    return neg_loader, pos_loader
 
 def make_mnist_loader(root="./datasets", batch_size=128, num_workers=4, img_size=64, train=True, download=False,):
     tfm = transforms.Compose([
@@ -164,6 +171,15 @@ def make_swiss_roll_2d(n, noise=0.35, seed=0):
     X += noise * rng.randn(n, 2).astype(np.float32)
     X = (X - X.mean(axis=0)) / X.std(axis=0) 
     return X
+
+def collect_fixed_images(loader, n=50, device='cpu'):
+    imgs = []
+    for batch, _ in loader:
+        imgs.append(batch)
+        if sum(b.shape[0] for b in imgs) >= n:
+            break
+    fixed = torch.cat(imgs, dim=0)[:n]   # (n, C, H, W)
+    return fixed.to(device)
 
 
 # -----------------------------
@@ -257,7 +273,6 @@ def visualize_source_and_target(G_ab, x_a, n_show=50, title="Source → Target",
         axes[pair * 2,     col].axis("off")
         axes[pair * 2 + 1, col].axis("off")
 
-    plt.suptitle(title, fontsize=14)
     plt.tight_layout()
 
     os.makedirs("./results/celeba", exist_ok=True)
@@ -323,7 +338,7 @@ def show_grid(x, nrow=8, title=None, filename=None):
     plt.savefig(f"./results/mnist/generation/{save_name}.png")
     plt.close()
 
-def visualize_mapping(solver_G_f, loader, device, epoch, save_dir="./results/mnist/digit_transfer", n=8):
+def visualize_mapping(solver_G_f, loader, device, epoch, save_dir="./results/mnist", n=8):
     solver_G_f.eval()
     with torch.no_grad():
         x0_vis, _ = next(iter(loader))
@@ -392,7 +407,7 @@ def visualize_interpolation_paths(solver, z_np, x_np=None, n_paths=80, n_steps=2
         ax.scatter(x_np[:4000, 0], x_np[:4000, 1], s=4, alpha=0.15, label="target Swiss roll")
 
     ax.scatter(z_cpu[:, 0], z_cpu[:, 1], s=20, alpha=0.8, label="source z")
-    ax.scatter(x_fake_cpu[:, 0], x_fake_cpu[:, 1], s=20, alpha=0.8, label="mapped G_f(z)")
+    ax.scatter(x_fake_cpu[:, 0], x_fake_cpu[:, 1], s=20, alpha=0.8, label="mapped f(z)")
 
     for i in range(n_paths):
         path = np.array([(1 - t) * z_cpu[i] + t * x_fake_cpu[i] for t in ts])
@@ -450,8 +465,8 @@ def visualize_transport_panel(solver, z_np, x_np, n=4000, title_prefix=""):
     # 2. Pushforward matching
     ax = axes[0, 1]
     ax.scatter(x_cpu[:, 0], x_cpu[:, 1], s=5, alpha=0.35, label="real target x")
-    ax.scatter(x_fake_cpu[:, 0], x_fake_cpu[:, 1], s=5, alpha=0.35, label="mapped G_f(z)")
-    ax.set_title("Marginal matching: target x vs G_f(z)")
+    ax.scatter(x_fake_cpu[:, 0], x_fake_cpu[:, 1], s=5, alpha=0.35, label="mapped f(z)")
+    ax.set_title("Marginal matching: target x vs f(z)")
     set_equal_dynamic_limits(ax, [x_cpu, x_fake_cpu])
     ax.legend()
     ax.grid(alpha=0.2)
@@ -459,8 +474,8 @@ def visualize_transport_panel(solver, z_np, x_np, n=4000, title_prefix=""):
     # 3. Reverse marginal
     ax = axes[1, 0]
     ax.scatter(z_cpu[:, 0], z_cpu[:, 1], s=5, alpha=0.35, label="real source z")
-    ax.scatter(z_fake_cpu[:, 0], z_fake_cpu[:, 1], s=5, alpha=0.35, label="mapped G_g(x)")
-    ax.set_title("Reverse marginal: source z vs G_g(x)")
+    ax.scatter(z_fake_cpu[:, 0], z_fake_cpu[:, 1], s=5, alpha=0.35, label="mapped g(x)")
+    ax.set_title("Reverse marginal: source z vs g(x)")
     set_equal_dynamic_limits(ax, [z_cpu, z_fake_cpu])
     ax.legend()
     ax.grid(alpha=0.2)
@@ -468,7 +483,7 @@ def visualize_transport_panel(solver, z_np, x_np, n=4000, title_prefix=""):
     # 4. Cycle reconstruction
     ax = axes[1, 1]
     ax.scatter(x_cpu[:, 0], x_cpu[:, 1], s=5, alpha=0.35, label="x")
-    ax.scatter(x_rec_cpu[:, 0], x_rec_cpu[:, 1], s=5, alpha=0.35, label="G_f(G_g(x))")
+    ax.scatter(x_rec_cpu[:, 0], x_rec_cpu[:, 1], s=5, alpha=0.35, label="f(g(x))")
     ax.set_title("Cycle reconstruction in target domain")
     set_equal_dynamic_limits(ax, [x_cpu, x_rec_cpu])
     ax.legend()
@@ -480,7 +495,7 @@ def visualize_transport_panel(solver, z_np, x_np, n=4000, title_prefix=""):
     plt.tight_layout()
     os.makedirs("./results/swissroll", exist_ok=True)
     safe_name = title_prefix.replace(" ", "_").replace(":", "_")
-    plt.savefig(f"./results/swissroll/{safe_name}.png")
+    plt.savefig(f"./results/swissroll/swissroll.png")
     plt.close()
 
 def make_progress_panel(solver, z_np, x_np, checkpoints, device, n_cols=4, save_path="./results/swissroll/progress_panel.png"):
@@ -514,6 +529,232 @@ def make_progress_panel(solver, z_np, x_np, checkpoints, device, n_cols=4, save_
     plt.savefig(save_path)
     plt.close()
     solver.G_f.train()
+
+
+@torch.no_grad()
+def visualize_forward_comparison(solver_cycle, solver_nocycle, z_np, x_np,
+                                  n=3000, n_arrows=40,
+                                  title="Ablation on Cycle-Consistency Loss"):
+    solver_cycle.G_f.eval()
+    solver_nocycle.G_f.eval()
+
+    z_np = z_np[:n]
+    x_np = x_np[:n]
+    z = torch.from_numpy(z_np).float().to(solver_cycle.device)
+
+    pred_cycle = solver_cycle.G_f(z).detach().cpu().numpy()
+    pred_nocycle = solver_nocycle.G_f(z).detach().cpu().numpy()
+
+    rng = np.random.default_rng(0)
+    arrow_idx = rng.choice(len(z_np), size=min(n_arrows, len(z_np)), replace=False)
+
+    fig, axes = plt.subplots(1, 3, figsize=(16, 5.5))
+
+    # 1. Source vs target
+    ax = axes[0]
+    ax.scatter(z_np[:, 0], z_np[:, 1], s=5, alpha=0.35, label="source z")
+    ax.scatter(x_np[:, 0], x_np[:, 1], s=5, alpha=0.35, label="target x")
+    ax.set_title("Source vs Target")
+    set_equal_dynamic_limits(ax, [z_np, x_np])
+    ax.legend()
+    ax.grid(alpha=0.2)
+
+    # 2 & 3. With / without cycle
+    for ax, pred, name in [
+        (axes[1], pred_cycle, "With cycle loss"),
+        (axes[2], pred_nocycle, "Without cycle loss"),
+    ]:
+        ax.scatter(x_np[:, 0], x_np[:, 1], s=5, alpha=0.2, label="target x")
+        ax.scatter(pred[:, 0], pred[:, 1], s=5, alpha=0.35, label="mapped f(z)")
+
+        dx = pred[arrow_idx, 0] - z_np[arrow_idx, 0]
+        dy = pred[arrow_idx, 1] - z_np[arrow_idx, 1]
+        ax.quiver(
+            z_np[arrow_idx, 0], z_np[arrow_idx, 1], dx, dy,
+            angles="xy", scale_units="xy", scale=1,
+            color="black", alpha=0.5, width=0.003,
+            headwidth=4, headlength=5,
+        )
+        ax.scatter(z_np[arrow_idx, 0], z_np[arrow_idx, 1], s=10, color="black", alpha=0.6, zorder=5)
+
+        ax.set_title(name)
+        set_equal_dynamic_limits(ax, [z_np, x_np, pred_cycle, pred_nocycle])
+        ax.legend()
+        ax.grid(alpha=0.2)
+
+    fig.suptitle(title, fontsize=14)
+    plt.tight_layout()
+    os.makedirs("./results/gaussian_ablation", exist_ok=True)
+    safe_name = title.replace(" ", "_").replace(":", "_")
+    plt.savefig(f"./results/gaussian_ablation/{safe_name}.png")
+    plt.close()
+
+    solver_cycle.G_f.train()
+    solver_nocycle.G_f.train()
+
+def plot_loss_curves(history, save_dir):
+    training_hours = np.asarray(
+        history["training_time_hours"],
+        dtype=float,
+    )
+
+    if len(training_hours) == 0:
+        raise ValueError("history['training_time_hours'] is empty.")
+
+    fig, axes = plt.subplots(
+        3,
+        1,
+        figsize=(12, 10),
+        sharex=True,
+    )
+
+    # ── Generator loss ────────────────────────────────────────────
+    axes[0].plot(
+        training_hours,
+        history["G"],
+        linewidth=0.8,
+        color="steelblue",
+    )
+    axes[0].set_ylabel("Generator Loss", fontsize=12)
+    axes[0].set_title(
+        "Generator-Network Loss",
+        fontsize=12,
+    )
+    axes[0].axhline(
+        0,
+        color="gray",
+        linewidth=0.5,
+        linestyle="--",
+    )
+    axes[0].grid(True, alpha=0.3)
+
+    # ── Discriminator loss ────────────────────────────────────────
+    axes[1].plot(
+        training_hours,
+        history["D"],
+        linewidth=0.8,
+        color="tomato",
+    )
+    axes[1].set_ylabel("Discriminator Loss", fontsize=12)
+    axes[1].set_title(
+        "Discriminator-Network Loss",
+        fontsize=12,
+    )
+    axes[1].axhline(
+        0,
+        color="gray",
+        linewidth=0.5,
+        linestyle="--",
+    )
+    axes[1].grid(True, alpha=0.3)
+
+    # ── L2² transport cost ────────────────────────────────────────
+    axes[2].plot(
+        training_hours,
+        history["Transport"],
+        linewidth=0.8,
+        color="seagreen",
+    )
+    axes[2].set_ylabel(
+        r"$\ell_2^2$ / sample",
+        fontsize=12,
+    )
+    axes[2].set_title(
+        r"Per-Sample Transport Cost: "
+        r"$\mathbb{E}\!\left[\|T(X)-X\|_2^2\right]$",
+        fontsize=12,
+    )
+    axes[2].set_xlabel(
+        "Training Time (hours)",
+        fontsize=12,
+    )
+    axes[2].grid(True, alpha=0.3)
+
+    plt.tight_layout()
+
+    os.makedirs(save_dir, exist_ok=True)
+    path = os.path.join(
+        save_dir,
+        "loss_curves_time.png",
+    )
+
+    plt.savefig(
+        path,
+        dpi=150,
+        bbox_inches="tight",
+    )
+    plt.close(fig)
+
+    print(f"  [plot] Loss curves saved → {path}")
+
+
+# =========================================================
+# Save / Load helpers
+# =========================================================
+def save_checkpoint(solver, epoch, path):
+    torch.save({
+        "epoch": epoch,
+        "G_f_state": solver.G_f.state_dict(),
+        "G_g_state": solver.G_g.state_dict(),
+        "opt_G_state": solver.opt_G.state_dict(),
+        "opt_D_state": solver.opt_D.state_dict(),
+    }, path)
+    print(f"  [ckpt] Saved → {path}")
+ 
+ 
+def load_checkpoint(solver, path, device):
+    ckpt = torch.load(path, map_location=device)
+    solver.G_f.load_state_dict(ckpt["G_f_state"])
+    solver.G_g.load_state_dict(ckpt["G_g_state"])
+    solver.opt_G.load_state_dict(ckpt["opt_G_state"])
+    solver.opt_D.load_state_dict(ckpt["opt_D_state"])
+    start_epoch = ckpt["epoch"] + 1
+    print(f"  [ckpt] Resumed from epoch {ckpt['epoch']} → {path}")
+    return start_epoch
+
+def save_training_log(history, path):
+    """Atomically save the training history as JSON."""
+    temp_path = path + ".tmp"
+
+    with open(temp_path, "w", encoding="utf-8") as f:
+        json.dump(history, f, indent=2)
+
+    os.replace(temp_path, path)
+
+
+def load_training_log(path):
+    if not os.path.isfile(path):
+        return {
+            "epoch": [],
+            "G": [],
+            "D": [],
+            "OT": [],
+            "Transport": [],
+            "training_time_hours": [],
+        }
+
+    with open(path, "r", encoding="utf-8") as f:
+        history = json.load(f)
+
+    history.setdefault(
+        "epoch",
+        list(range(1, len(history.get("G", [])) + 1))
+    )
+    history.setdefault("G", [])
+    history.setdefault("D", [])
+    history.setdefault("OT", [])
+    history.setdefault("Transport", [])
+    history.setdefault("training_time_hours", [])
+
+
+    return history
+
+def format_seconds(seconds):
+    seconds = int(round(seconds))
+    hours, remainder = divmod(seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
 
 
 

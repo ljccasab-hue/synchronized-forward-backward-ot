@@ -20,8 +20,8 @@ class BarycenterFlowSolver:
         # x -> z  (Swiss -> Gaussian)
         self.G_g = MLPMap(dim=2, width=256, depth=4).to(device)
 
-        self.D_x = MLPDiscriminator(dim=2, width=256, depth=3).to(device)  # judge swiss domain
-        self.D_z = MLPDiscriminator(dim=2, width=256, depth=3).to(device)  # judge gaussian domain
+        self.D_x = MLPDiscriminator(dim=2, width=256, depth=3).to(device)
+        self.D_z = MLPDiscriminator(dim=2, width=256, depth=3).to(device)
 
         self.opt_G = optim.Adam(list(self.G_f.parameters()) + list(self.G_g.parameters()),
                                 lr=lr_g, betas=(0.5, 0.999))
@@ -88,10 +88,10 @@ class BarycenterFlowSolver:
     
         return loss_total.item(), loss_d.item(), loss_ot.item()
 
-    
 
-def get_schedules(curr_epoch):
-    ot = 0.97 ** curr_epoch
-    cycle = 1.0
+
+def get_schedules(curr_epoch, use_cycle=True):
+    ot = 0.7 ** curr_epoch
+    cycle = 1.0 if use_cycle else 0.0
     dyn = 1.0
     return ot, cycle, dyn

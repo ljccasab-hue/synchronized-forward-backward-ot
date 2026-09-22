@@ -79,7 +79,7 @@ class BarycenterFlowSolver:
         x1_pred = self.G_f(x0)
         x0_pred = self.G_g(x1)
      
-        # marginal GAN (generator wants "real" label)
+        # marginal GAN
         loss_g_adv = 0.5 * (self.bce(self.D_m(x1_pred), torch.ones_like(self.D_m(x1_pred))) +
                             self.bce(self.D_f(x0_pred), torch.ones_like(self.D_f(x0_pred))))
     
@@ -88,7 +88,7 @@ class BarycenterFlowSolver:
                      torch.mean((x1 - self.G_f(x0_pred))**2)
     
         # -------------------------
-        # 3) OT loss (your original one, unchanged)
+        # 3) OT loss
         # -------------------------
         loss_ot = torch.mean((x1_pred - x0)**2) + torch.mean((x0_pred - x1)**2)
     

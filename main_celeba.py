@@ -1,60 +1,35 @@
 import torch
-from datasets import make_celeba_gender_loaders
-from datasets import visualize_cycle, visualize_mccann_interpolation, visualize_source_and_target
+from datasets import make_celeba_attribute_loaders, collect_fixed_images
+from datasets import visualize_cycle, visualize_mccann_interpolation, visualize_source_and_target, plot_loss_curves
+from datasets import save_checkpoint, load_checkpoint, save_training_log, load_training_log
 from solvers.solvers import BarycenterFlowSolver, get_schedules, load_config
 from itertools import cycle
 from tqdm import tqdm
-import matplotlib.pyplot as plt
-import yaml
+import argparse
 import os
+import time
 
-cfg = load_config("configs/models/celeba-ot.yaml")
-
-CHECKPOINT_DIR = "./results/celeba/checkpoints"
-os.makedirs(CHECKPOINT_DIR, exist_ok=True)
+CONFIG_PATH = "configs/models/celeba-ot.yaml"
 
 # =========================================================
-# Save / Load helpers
+# CelebA Experiment
 # =========================================================
-def save_checkpoint(solver, epoch, path):
-    torch.save({
-        "epoch": epoch,
-        "G_f_state": solver.G_f.state_dict(),
-        "G_g_state": solver.G_g.state_dict(),
-        # save optimizers too so training can be resumed
-        "opt_G_state": solver.opt_G.state_dict(),
-        "opt_D_state": solver.opt_D.state_dict(),
-    }, path)
-    print(f"  [ckpt] Saved → {path}")
- 
- 
-def load_checkpoint(solver, path, device):
-    ckpt = torch.load(path, map_location=device)
-    solver.G_f.load_state_dict(ckpt["G_f_state"])
-    solver.G_g.load_state_dict(ckpt["G_g_state"])
-    solver.opt_G.load_state_dict(ckpt["opt_G_state"])
-    solver.opt_D.load_state_dict(ckpt["opt_D_state"])
-    start_epoch = ckpt["epoch"] + 1
-    print(f"  [ckpt] Resumed from epoch {ckpt['epoch']} → {path}")
-    return start_epoch
+def run_celeba_experiment(task, resume_path=None):
+    cfg = load_config(CONFIG_PATH)
 
-# =========================================================
-# Helper: collect first N images from a loader (no shuffle)
-# =========================================================
-def collect_fixed_images(loader, n=50, device='cpu'):
-    imgs = []
-    for batch, _ in loader:
-        imgs.append(batch)
-        if sum(b.shape[0] for b in imgs) >= n:
-            break
-    fixed = torch.cat(imgs, dim=0)[:n]   # (n, C, H, W)
-    return fixed.to(device)
+    assert task in cfg["tasks"], f"Unknown task '{task}', choose from {list(cfg['tasks'].keys())}"
+    task_cfg = cfg["tasks"][task]
+    attribute = task_cfg["attribute"]
+    x0_label = task_cfg["x0_label"]
+    x1_label = task_cfg["x1_label"]
 
-# =========================================================
-# 4) Run Experiment
-# =========================================================
-def run_celeba_female_to_male_experiment(resume_path=None):
-    print("\n=== Running Experiment: CelebA (x0=female, x1=male) ===")
+    SAVE_DIR = task_cfg["save_dir"]
+    CHECKPOINT_DIR = os.path.join(SAVE_DIR, "checkpoints")
+    LOG_PATH = os.path.join(SAVE_DIR, "training_log.json")
+    os.makedirs(SAVE_DIR, exist_ok=True)
+    os.makedirs(CHECKPOINT_DIR, exist_ok=True)
+
+    print(f"\n=== Running Experiment: CelebA ({x0_label} -> {x1_label}) ===")
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f"Device: {device}")
 
@@ -62,17 +37,20 @@ def run_celeba_female_to_male_experiment(resume_path=None):
     EPOCHS     = cfg['training']['epochs']
     IMG_SIZE   = cfg['training']['img_size']
 
-    female_loader, male_loader = make_celeba_gender_loaders(
-        root="./datasets", batch_size=BATCH_SIZE, num_workers=0, img_size=IMG_SIZE, split="train"
+    loader_x0, loader_x1 = make_celeba_attribute_loaders(
+        attribute=attribute,
+        root="./datasets", batch_size=BATCH_SIZE, num_workers=0,
+        img_size=IMG_SIZE, split="train"
     )
 
-    # fixed evaluation set: first 50 female images
-    female_loader_eval, _ = make_celeba_gender_loaders(
+    # fixed evaluation set: first 50 images from the x0 class
+    loader_x0_eval, _ = make_celeba_attribute_loaders(
+        attribute=attribute,
         root="./datasets", batch_size=50, num_workers=0,
         img_size=IMG_SIZE, split="train", shuffle=False
     )
-    fixed_x0 = collect_fixed_images(female_loader_eval, n=50, device=device)
-    print(f"Fixed female eval set: {fixed_x0.shape}")
+    fixed_x0 = collect_fixed_images(loader_x0_eval, n=50, device=device)
+    print(f"Fixed {x0_label} eval set: {fixed_x0.shape}")
 
     solver = BarycenterFlowSolver(device, cfg)
 
@@ -82,18 +60,62 @@ def run_celeba_female_to_male_experiment(resume_path=None):
     elif resume_path:
         print(f"  [ckpt] Warning: {resume_path} not found, starting from scratch.")
 
+    # =====================================================
+    # Initialize / resume training history
+    # =====================================================
+    empty_history = {
+        "epoch": [],
+        "G": [],
+        "D": [],
+        "OT": [],
+        "Transport": [],
+        "training_time_hours": [],
+    }
+
+    if start_epoch > 0 and os.path.isfile(LOG_PATH):
+        history = load_training_log(LOG_PATH)
+        n_keep = sum(
+            int(ep) <= start_epoch
+            for ep in history.get("epoch", [])
+        )
+
+        for key in empty_history:
+            history.setdefault(key, [])
+            history[key] = history[key][:n_keep]
+
+        print(
+            f"  [log] Loaded {len(history['epoch'])} epochs "
+            f"from {LOG_PATH}"
+        )
+
+    else:
+        history = {key: [] for key in empty_history}
+
+        if start_epoch > 0:
+            print(
+                f"  [log] Warning: {LOG_PATH} not found. "
+                "Previous loss history and training time are unavailable."
+            )
+
+    steps = len(loader_x1)
+    # Resume previously accumulated training time
+    if history["training_time_hours"]:
+        previous_hours = history["training_time_hours"][-1]
+    else:
+        previous_hours = 0.0
+
+    training_start = time.perf_counter()
+    
     epoch_pbar = tqdm(range(start_epoch, EPOCHS), desc="Training", unit="epoch")
-    history = {"G": [], "D": [], "Transport": []}
-    steps = len(male_loader)
 
     for epoch in epoch_pbar:
         solver.G_f.train()
         solver.G_g.train()
         g_loss_acc, d_loss_acc, ot_loss_acc, transport_acc = 0, 0, 0, 0
 
-        for (x0_f, _), (x1_m, _) in zip(cycle(female_loader), male_loader):
-            x0_clean = x0_f.to(device)  # female clean
-            x1_clean = x1_m.to(device)  # male clean
+        for (x0_batch, _), (x1_batch, _) in zip(cycle(loader_x0), loader_x1):
+            x0_clean = x0_batch.to(device)
+            x1_clean = x1_batch.to(device)
 
             lambdas = get_schedules(epoch, cfg)
             weights = lambdas[0:3]
@@ -107,23 +129,42 @@ def run_celeba_female_to_male_experiment(resume_path=None):
             g_loss_acc += lg
             d_loss_acc += ld
             ot_loss_acc += lot
+        # =================================================
+        # Update and save log
+        # =================================================
+        epoch_g = g_loss_acc / steps
+        epoch_d = d_loss_acc / steps
+        epoch_ot = ot_loss_acc / steps
+        epoch_transport = transport_acc / steps
 
-        
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+
+        training_hours = (
+            previous_hours
+            + (time.perf_counter() - training_start) / 3600
+        )
+        history["epoch"].append(epoch + 1)
+        history["G"].append(float(epoch_g))
+        history["D"].append(float(epoch_d))
+        history["OT"].append(float(epoch_ot))
+        history["Transport"].append(float(epoch_transport))
+        history["training_time_hours"].append(float(training_hours))
+        save_training_log(history, LOG_PATH)
+
         epoch_pbar.set_postfix({
-            'G':  f"{g_loss_acc/steps:.3f}",
-            'D':  f"{d_loss_acc/steps:.3f}",
-            'OT': f"{ot_loss_acc/steps:.3f}",
-            'T':  f"{transport_acc/steps:.3f}",
+            "G": f"{epoch_g:.3f}",
+            "D": f"{epoch_d:.3f}",
+            "OT": f"{epoch_ot:.3f}",
+            "T": f"{epoch_transport:.3f}",
+            "hours": f"{training_hours:.2f}",
         })
 
-        history["G"].append(g_loss_acc / steps)
-        history["D"].append(d_loss_acc / steps)
-        history["Transport"].append(transport_acc / steps)
-
-        if (epoch + 1) % 10 == 0:
+        if (epoch + 1) % 5 == 0:
             ckpt_path = os.path.join(CHECKPOINT_DIR, f"ckpt_ep{epoch+1:04d}.pt")
             save_checkpoint(solver, epoch, ckpt_path)
 
+        if (epoch + 1) % 10 == 0:
             solver.G_f.eval()
             solver.G_g.eval()
             # -------------------------
@@ -134,61 +175,40 @@ def run_celeba_female_to_male_experiment(resume_path=None):
                 x0_clean.to(device),
                 n_show=10,
                 title=f"Cycle_x0_f(x0)_g(f(x0))_ep{epoch+1}",
-                row1_label="female $x_{0}$",
-                row2_label="male? $G_f(x_{0})$",
-                row3_label="female rec $G_g(G_f(x_{0}))$"
+                row1_label=f"{x0_label} $x_{{0}}$",
+                row2_label=f"{x1_label}? $G_f(x_{{0}})$",
+                row3_label=f"{x0_label} rec $G_g(G_f(x_{{0}}))$"
             )
             visualize_cycle(
                 solver.G_g, solver.G_f,
                 x1_clean.to(device),
                 n_show=10,
                 title=f"Cycle_x1_g(x1)_f(g(x1))_ep{epoch+1}",
-                row1_label="male $x_{1}$",
-                row2_label="female? $G_g(x_{1})$",
-                row3_label="male rec $G_f(G_g(x_{1}))$"
+                row1_label=f"{x1_label} $x_{{1}}$",
+                row2_label=f"{x0_label}? $G_g(x_{{1}})$",
+                row3_label=f"{x1_label} rec $G_f(G_g(x_{{1}}))$"
             )
             visualize_source_and_target(
                 solver.G_f, fixed_x0,
                 n_show=50,
                 title=f"Fixed50_src_tgt_ep{epoch+1}",
-                row1_label="female $x_0$",
-                row2_label="male $G_f(x_0)$",
+                row1_label=f"{x0_label} $x_0$",
+                row2_label=f"{x1_label} $G_f(x_0)$",
                 ncols=10
             )
-
     final_path = os.path.join(CHECKPOINT_DIR, "final_model.pt")
     save_checkpoint(solver, EPOCHS - 1, final_path)
 
-    def plot_loss_curves(history, save_dir):
-        epochs = range(1, len(history["G"]) + 1)
-        fig, axes = plt.subplots(1, 3, figsize=(15, 4))
-
-        for ax, (key, label) in zip(axes, [
-            ("G",  "Generator Loss"),
-            ("D",  "Discriminator Loss"),
-            ("Transport", "L2 Per-Sample Squared Transport Cost"),
-        ]):
-            ax.plot(epochs, history[key], linewidth=1.5)
-            ax.set_title(label)
-            ax.set_xlabel("Epoch")
-            ax.set_ylabel("Loss")
-            ax.grid(True, alpha=0.3)
-
-        plt.tight_layout()
-        path = os.path.join(save_dir, "loss_curves.png")
-        plt.savefig(path, dpi=150)
-        plt.close()
-        print(f"  [plot] Loss curves saved → {path}")
-
+    
     plot_loss_curves(history, "results/celeba/")
     
     solver.G_f.eval()
     solver.G_g.eval()
 
-    x0_f, _ = next(iter(female_loader))
-    x1_m, _ = next(iter(male_loader))
-    x0 = x0_f.to(device)
-    x1 = x1_m.to(device)
+    x0_batch, _ = next(iter(loader_x0))
+    x1_batch, _ = next(iter(loader_x1))
+    x0 = x0_batch.to(device)
+    x1 = x1_batch.to(device)
 
     # -------------------------
     # McCann Interpolation
@@ -198,23 +218,25 @@ def run_celeba_female_to_male_experiment(resume_path=None):
             solver.G_f, x0,
             n_show=10,
             lam=lam,
-            title=f"McCann_interp_female_to_male_lam{lam}"
+            title=f"McCann_interp_{x0_label}_to_{x1_label}_lam{lam}"
         )
         visualize_mccann_interpolation(
             solver.G_g, x1,
             n_show=10,
             lam=lam,
-            title=f"McCann_interp_male_to_female_lam{lam}"
+            title=f"McCann_interp_{x1_label}_to_{x0_label}_lam{lam}"
         )
 
     print("Done.")
 
 
 if __name__ == "__main__":
-    import argparse
     parser = argparse.ArgumentParser()
+    parser.add_argument("--task", type=str, default="gender",
+                        choices=["gender", "smiling"],
+                        help="Which task to run: 'gender' (female<->male) or 'smiling' (nonsmiling<->smiling)")
     parser.add_argument("--resume", type=str, default=None,
                         help="Path to a checkpoint to resume training from")
     args = parser.parse_args()
 
-    run_celeba_female_to_male_experiment(resume_path=args.resume)
+    run_celeba_experiment(task=args.task, resume_path=args.resume)

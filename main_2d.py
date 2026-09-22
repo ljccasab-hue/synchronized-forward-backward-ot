@@ -8,9 +8,6 @@ from itertools import cycle
 import copy
 from tqdm import tqdm
 
-# =========================================================
-# 4) Run Experiment
-# =========================================================
 def run_gaussian_to_swissroll():
     print("\n=== Running Experiment: Gaussian -> Swiss roll ===")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -44,7 +41,7 @@ def run_gaussian_to_swissroll():
             zb = zb.to(device)
             xb = xb.to(device)
 
-            lambdas = get_schedules(epoch)
+            lambdas = get_schedules(epoch, use_cycle=True) 
             weights = lambdas[0:3]
             lg, ld, lot= solver.train_step(zb, xb, weights)
 
@@ -65,8 +62,8 @@ def run_gaussian_to_swissroll():
     solver.G_f.eval()
     z_vis = z[:8000]
     x_vis = x[:8000]
-    visualize_transport_panel(solver, z_vis, x_vis, n=5000,title_prefix=f"Epoch {epoch+1}")
-    visualize_interpolation_paths(solver, z_vis, x_vis, n_paths=200,n_steps=20,title=f"Epoch {epoch+1}: interpolation paths z -> G_f(z)")
+    visualize_transport_panel(solver, z_vis, x_vis, n=5000)
+    visualize_interpolation_paths(solver, z_vis, x_vis, n_paths=200,n_steps=20,title=f"Interpolation paths z -> f(z)")
     make_progress_panel(solver, z, x, checkpoints, device, n_cols=5)
 
     print("Done.")

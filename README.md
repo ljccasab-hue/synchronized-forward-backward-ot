@@ -27,21 +27,27 @@ CelebA
 Swiss Roll:
     python main_2d.py
 
-MNIST:
-Gaussian to MNIST:
-    python main_mnist.py --task generation
-Digit transfer (0-4) to (5-9):
-    python main_mnist.py --task digit_transfer
+MNIST Digit transfer (0-4) to (5-9):
+    python main_mnist.py
 
 Celeba:
-    python main_celeba.py
+    Training:
+        python main_celeba.py --task gender
+        python main_celeba.py --task smiling
+
+    Evaluation:
+        python evaluate_celeba.py
+
 
 Cell:
-Training: e.g. task: 4i, drug: trametinib
-    python main_cell.py --outdir ./results/4i/drug-trametinib --config ./configs/models/cellotflow.yaml --config ./configs/tasks/4i.yaml --config.data.target trametinib
+    Training: e.g. task: 4i, drug: trametinib
+        python main_cell.py --outdir ./results/4i/drug-trametinib --config ./configs/models/cellotflow.yaml --config ./configs/tasks/4i.yaml --config.data.target trametinib
 
-Evaluation:
-    python evaluate_predictions.py --outdir ./results/4i/drug-trametinib --data_path ./datasets/cell/4i/8h.h5ad --target trametinib
+    Evaluation:
+        python evaluate_predictions.py --outdir ./results/4i/drug-trametinib --data_path ./datasets/cell/4i/8h.h5ad --target trametinib
 
-UMAP Visualization:
-    python visualize_predictions.py --outdir ./results/4i/drug-trametinib --data_path ./datasets/cell/4i/8h.h5ad --target trametinib
+    UMAP Visualization:
+        python visualize_predictions.py --outdir ./results/4i/drug-trametinib --data_path ./datasets/cell/4i/8h.h5ad --target trametinib
+
+Cycle Ablation:
+    python cycle_ablation.py

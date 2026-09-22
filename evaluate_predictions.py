@@ -127,7 +127,7 @@ def main():
     for name, arr in [('treated', treated), ('source', source), ('pred', pred)]:
         if hasattr(arr, 'A'):
             arr = arr.A
-        locals()[name] = arr  # won't work, assign explicitly below
+        locals()[name] = arr
 
     if hasattr(treated, 'A'): treated = treated.A
     if hasattr(source,  'A'): source  = source.A

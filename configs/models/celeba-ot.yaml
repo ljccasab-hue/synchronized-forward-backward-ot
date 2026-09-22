@@ -8,7 +8,7 @@ model:
 
 training:
   batch_size: 64
-  epochs: 50
+  epochs: 60
   img_size: 64
   lr_g: 0.0002
   lr_d: 0.0002
@@ -17,3 +17,15 @@ schedule:
   ot_base: 0.5
   cycle: 1.0
   dyn: 1.0
+
+tasks:
+  gender:
+    attribute: Male
+    save_dir: ./results/celeba_gender
+    x0_label: female       # attribute=0
+    x1_label: male         # attribute=1
+  smiling:
+    attribute: Smiling
+    save_dir: ./results/celeba_smiling
+    x0_label: nonsmiling   # attribute=0
+    x1_label: smiling      # attribute=1

@@ -24,6 +24,10 @@ flags.DEFINE_boolean("debug", False, "Debug mode.")
 flags.DEFINE_boolean("dry", False, "Dry mode.")
 flags.DEFINE_boolean("verbose", False, "Run in verbose mode.")
 
+# =========================================================
+# Cell Experiment
+# =========================================================
+
 def run_cell_ot(argv):
 
     print("\n=== Running Experiment: Cells ===")
@@ -95,8 +99,8 @@ def run_cell_ot(argv):
                     n_train_batches += 1
 
             test_key = random.choice(test_keys)
-            test_target_cycle = cycle(loader.test.target[test_key])  # ← 加上
-            for test_source in loader.test.source[test_key]:         # ← source 定义长度
+            test_target_cycle = cycle(loader.test.target[test_key])
+            for test_source in loader.test.source[test_key]:
                 test_source = test_source.to(device)
                 test_target = next(test_target_cycle).to(device)
                 lot, lcyc, mmd = solver.evaluate_step(test_source, test_target)
@@ -172,7 +176,7 @@ def run_cell_ot(argv):
     solver.G_f.load_state_dict(best_ckpt['G_f'])
     solver.G_f.eval()
 
-    # ── 绘图（x 轴改为 epoch）─────────────────────────────────────
+    # ── Plot ─────────────────────────────────────
     import matplotlib.pyplot as plt
     fig, axes = plt.subplots(1, 2, figsize=(14, 4))
 
@@ -199,7 +203,7 @@ def run_cell_ot(argv):
     plt.close()
     print(f"Saved loss curves to: {outdir / 'loss_curves.png'}")
 
-    # ── 保存预测结果 ───────────────────────────────────────────────
+    # ── Save Prediction Result ───────────────────────────────────────────────
     import anndata
     data = load_cell_data(config, return_as='anndata')
     source_data = data[data.obs['transport'] == 'source'].copy()
@@ -228,12 +232,11 @@ def evaluate_full_dataset(solver, loader, device):
             total_cyc += lcyc
             n_batches += 1
 
-            # 收集全量数据
             transport = solver.G_f(source)
             all_transport.append(transport.cpu().numpy())
             all_target.append(target.cpu().numpy())
 
-    # 全量拼接后统一计算 MMD
+    # Compute MMD
     all_transport = np.concatenate(all_transport, axis=0)
     all_target    = np.concatenate(all_target,    axis=0)
     full_mmd = compute_scalar_mmd(all_target, all_transport)
