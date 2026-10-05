@@ -13,7 +13,7 @@ pip install -r requirements.txt
 ```
 
 # Datasets
-You can download the preprocessed data [here](https://drive.google.com/file/d/1_bMf9B52cQ_EobzueqnwIDa69Vo9RkJF/view?usp=sharing). Unzip the datasets
+You can download the preprocessed cell data [here](https://drive.google.com/file/d/1_bMf9B52cQ_EobzueqnwIDa69Vo9RkJF/view?usp=sharing). Unzip the datasets
 ```bash
 unzip datasets.zip
 ```
